@@ -1,0 +1,77 @@
+# Benchmark Live Inference Server
+
+This repository contains a rate-limited inference service and, next, an adaptive benchmark orchestrator.
+
+## Milestone 1: inference service
+
+The service is a FastAPI wrapper around a local Ollama model that:
+
+- enforces a maximum requests-per-minute budget
+- enforces a maximum number of concurrent in-flight requests
+- rejects excess load immediately with HTTP `429` and a `Retry-After` header
+- does not queue requests internally
+
+## Setup
+
+Preferred:
+
+```bash
+uv venv --python 3.11
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+cp .env.example .env
+```
+
+Fallback:
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env
+```
+
+Pull a small Ollama model before starting the service:
+
+```bash
+ollama pull qwen2.5:0.5b
+```
+
+## Run the inference service
+
+```bash
+inference-service
+```
+
+Or override limits at startup:
+
+```bash
+inference-service --max-rpm 30 --max-concurrency 2 --port 8001
+```
+
+## API
+
+Health check:
+
+```bash
+curl http://localhost:8000/healthz
+```
+
+Inference request:
+
+```bash
+curl -X POST http://localhost:8000/infer \
+  -H 'content-type: application/json' \
+  -d '{
+    "request_id": "req-1",
+    "benchmark_run_id": "run-001",
+    "row_id": "42",
+    "question": "What is the capital of France?"
+  }'
+```
+
+## Tests
+
+```bash
+pytest
+```
