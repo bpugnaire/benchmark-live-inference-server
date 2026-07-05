@@ -9,6 +9,7 @@ from pathlib import Path
 
 from httpx import ASGITransport
 from rich.console import Console
+from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.table import Table
 
 from inference_service.app import create_app
@@ -57,6 +58,20 @@ DEFAULT_SCENARIOS = [
     TestScenario(name="concurrency-bound", max_rpm=600, max_concurrency=1, latency_ms=300),
 ]
 
+EXTENDED_SCENARIOS = [
+    *DEFAULT_SCENARIOS,
+    TestScenario(name="low-rpm-high-concurrency", max_rpm=10, max_concurrency=8, latency_ms=250),
+    TestScenario(name="high-rpm-slow-single-flight", max_rpm=600, max_concurrency=1, latency_ms=800),
+    TestScenario(name="narrow-balanced-slow", max_rpm=120, max_concurrency=2, latency_ms=900),
+    TestScenario(name="burst-then-rpm-bound", max_rpm=90, max_concurrency=6, latency_ms=150),
+    TestScenario(name="rpm-cliff", max_rpm=60, max_concurrency=2, latency_ms=500),
+]
+
+SCENARIO_PROFILES: dict[str, list[TestScenario]] = {
+    "default": DEFAULT_SCENARIOS,
+    "extended": EXTENDED_SCENARIOS,
+}
+
 
 class SimulatedOllamaClient:
     def __init__(self, *, latency_ms: int) -> None:
@@ -73,6 +88,12 @@ class SimulatedOllamaClient:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run convergence checks against fixed inference-service scenarios."
+    )
+    parser.add_argument(
+        "--profile",
+        choices=sorted(SCENARIO_PROFILES),
+        default="default",
+        help="Scenario pack to run.",
     )
     parser.add_argument("--results-dir", default="results")
     parser.add_argument("--samples", type=int, default=100)
@@ -120,7 +141,10 @@ def build_points(
     scenario: TestScenario,
     step: int,
 ) -> list[ConvergencePoint]:
-    successful = [result for result in results if result.status == "succeeded"]
+    successful = sorted(
+        (result for result in results if result.status == "succeeded"),
+        key=lambda result: result.completed_after_seconds or 0.0,
+    )
     points: list[ConvergencePoint] = []
 
     for index, result in enumerate(successful, start=1):
@@ -164,9 +188,13 @@ def format_seconds(seconds: float | None) -> str:
 async def run_scenario(
     scenario: TestScenario,
     *,
+    total_scenarios: int,
     sample_count: int,
     step: int,
     results_dir: Path,
+    progress: Progress | None = None,
+    overall_task_id: int | None = None,
+    scenario_task_id: int | None = None,
 ) -> ScenarioReport:
     service_settings = InferenceServiceSettings(
         SERVICE_MAX_RPM=scenario.max_rpm,
@@ -195,7 +223,52 @@ async def run_scenario(
         console=Console(quiet=True),
         show_dashboard=False,
     )
-    run_result = await scheduler.run()
+    run_task = asyncio.create_task(scheduler.run())
+
+    while not run_task.done():
+        if progress is not None and scenario_task_id is not None:
+            snapshot = scheduler.snapshot()
+            progress.update(
+                scenario_task_id,
+                completed=snapshot.completed_rows,
+                total=sample_count,
+                description=f"[cyan]{scenario.name}[/cyan]",
+            )
+            if overall_task_id is not None:
+                completed_before = sum(
+                    task.completed
+                    for task in progress.tasks
+                    if task.id not in {overall_task_id, scenario_task_id}
+                )
+                progress.update(
+                    overall_task_id,
+                    completed=completed_before + snapshot.completed_rows,
+                    total=sample_count * total_scenarios,
+                    description="[green]All scenarios[/green]",
+                )
+        await asyncio.sleep(0.1)
+
+    run_result = await run_task
+    if progress is not None and scenario_task_id is not None:
+        progress.update(
+            scenario_task_id,
+            completed=sample_count,
+            total=sample_count,
+            description=f"[cyan]{scenario.name}[/cyan]",
+        )
+        if overall_task_id is not None:
+            completed_before = sum(
+                task.completed
+                for task in progress.tasks
+                if task.id not in {overall_task_id, scenario_task_id}
+            )
+            progress.update(
+                overall_task_id,
+                completed=completed_before + sample_count,
+                total=sample_count * total_scenarios,
+                description="[green]All scenarios[/green]",
+            )
+
     steady_state_cap = theoretical_rps_for(scenario)
     points = build_points(results=run_result.task_results, scenario=scenario, step=step)
     final_point = points[-1]
@@ -300,16 +373,40 @@ async def async_main() -> None:
     args = parser.parse_args()
     console = Console()
     results_dir = Path(args.results_dir)
+    scenarios = SCENARIO_PROFILES[args.profile]
 
-    reports = [
-        await run_scenario(
-            scenario,
-            sample_count=args.samples,
-            step=args.step,
-            results_dir=results_dir,
+    reports: list[ScenarioReport] = []
+    progress = Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=30),
+        TaskProgressColumn(),
+        TimeElapsedColumn(),
+        TimeRemainingColumn(),
+        console=console,
+    )
+
+    with progress:
+        overall_task_id = progress.add_task(
+            "[green]All scenarios[/green]",
+            total=args.samples * len(scenarios),
         )
-        for scenario in DEFAULT_SCENARIOS
-    ]
+        for scenario in scenarios:
+            scenario_task_id = progress.add_task(
+                f"[cyan]{scenario.name}[/cyan]",
+                total=args.samples,
+            )
+            reports.append(
+                await run_scenario(
+                    scenario,
+                    total_scenarios=len(scenarios),
+                    sample_count=args.samples,
+                    step=args.step,
+                    results_dir=results_dir,
+                    progress=progress,
+                    overall_task_id=overall_task_id,
+                    scenario_task_id=scenario_task_id,
+                )
+            )
 
     json_path, md_path = write_report(results_dir, reports)
     print_summary(console, reports)

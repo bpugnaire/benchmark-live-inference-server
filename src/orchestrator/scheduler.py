@@ -50,9 +50,11 @@ class AdaptiveScheduler:
         self._launch_interval_seconds = settings.orch_initial_launch_interval_ms / 1000.0
         self._controller_mode = "warmup"
         self._last_launch_at = 0.0
-        self._last_increase_at = time.monotonic()
+        self._last_pace_recovery_at = time.monotonic()
+        self._last_concurrency_probe_at = time.monotonic()
         self._last_backoff_at = 0.0
         self._last_429_at = 0.0
+        self._handled_total_429s = 0
         self._run_started_at = time.monotonic()
 
     async def run(self) -> SchedulerRunResult:
@@ -96,12 +98,15 @@ class AdaptiveScheduler:
         min_launch_interval = self._settings.orch_min_launch_interval_ms / 1000.0
         max_launch_interval = self._settings.orch_max_launch_interval_ms / 1000.0
 
-        if recent_429s > 0 and now - self._last_backoff_at > 0.5:
+        if self._metrics.total_429s > self._handled_total_429s and now - self._last_backoff_at > 0.5:
             self._controller_mode = "backoff"
             self._target_concurrency = max(1, int(self._target_concurrency * 0.7))
             self._launch_interval_seconds = min(max_launch_interval, self._launch_interval_seconds * 1.5)
             self._last_backoff_at = now
             self._last_429_at = now
+            self._last_pace_recovery_at = now
+            self._last_concurrency_probe_at = now
+            self._handled_total_429s = self._metrics.total_429s
             return
 
         if recent_429s == 0 and recent_successes > 0:
@@ -110,20 +115,20 @@ class AdaptiveScheduler:
             # Always let pacing recover after a quiet period. This prevents the
             # scheduler from getting stranded at multi-second launch gaps after
             # a single 429.
-            if now - self._last_increase_at >= 0.5:
+            if now - self._last_pace_recovery_at >= 0.5:
                 quiet_for = now - self._last_429_at
                 if quiet_for >= 2.0:
                     self._launch_interval_seconds = max(min_launch_interval, self._launch_interval_seconds * 0.85)
                 else:
                     self._launch_interval_seconds = max(min_launch_interval, self._launch_interval_seconds * 0.95)
-                self._last_increase_at = now
+                self._last_pace_recovery_at = now
 
-        if self._ready_queue and recent_429s == 0 and inflight_count >= self._target_concurrency:
-            if now - self._last_increase_at >= 1.0:
-                self._controller_mode = "steady" if recent_successes else "warmup"
+        if self._ready_queue and recent_429s == 0 and recent_successes > 0:
+            if now - self._last_concurrency_probe_at >= 1.0:
+                self._controller_mode = "steady"
                 self._target_concurrency += 1
                 self._launch_interval_seconds = max(min_launch_interval, self._launch_interval_seconds * 0.85)
-                self._last_increase_at = now
+                self._last_concurrency_probe_at = now
                 return
 
         if recent_429s == 0:
@@ -138,7 +143,9 @@ class AdaptiveScheduler:
             task.state = TaskState.IN_FLIGHT
             asyncio_task = asyncio.create_task(self._execute_task(task))
             self._inflight[task.task_id] = asyncio_task
-            asyncio_task.add_done_callback(lambda _: self._inflight.pop(task.task_id, None))
+            asyncio_task.add_done_callback(
+                lambda _, task_id=task.task_id: self._inflight.pop(task_id, None)
+            )
             self._last_launch_at = now
             now = time.monotonic()
 
@@ -227,3 +234,6 @@ class AdaptiveScheduler:
             launch_interval_ms=int(self._launch_interval_seconds * 1000),
             controller_mode=self._controller_mode,
         )
+
+    def snapshot(self) -> MetricsSnapshot:
+        return self._snapshot()

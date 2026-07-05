@@ -106,6 +106,12 @@ Optional overrides:
 benchmark-test-mode --samples 100 --step 10 --results-dir results
 ```
 
+Run the broader edge-case pack:
+
+```bash
+benchmark-test-mode --profile extended
+```
+
 It writes both JSON and Markdown reports to `results/` and prints a compact terminal summary showing:
 
 - theoretical throughput ceiling
