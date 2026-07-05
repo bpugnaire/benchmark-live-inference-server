@@ -50,6 +50,7 @@ class AdaptiveScheduler:
         self._last_launch_at = 0.0
         self._last_increase_at = time.monotonic()
         self._last_backoff_at = 0.0
+        self._last_429_at = 0.0
 
     async def run(self) -> SchedulerRunResult:
         with Live(render_dashboard(self._snapshot()), console=self._console, refresh_per_second=5) as live:
@@ -79,25 +80,36 @@ class AdaptiveScheduler:
     def _adjust_controller(self, now: float) -> None:
         recent_successes, recent_429s = self._metrics.recent_counts()
         inflight_count = len(self._inflight)
+        min_launch_interval = self._settings.orch_min_launch_interval_ms / 1000.0
+        max_launch_interval = self._settings.orch_max_launch_interval_ms / 1000.0
 
         if recent_429s > 0 and now - self._last_backoff_at > 0.5:
             self._controller_mode = "backoff"
             self._target_concurrency = max(1, int(self._target_concurrency * 0.7))
-            self._launch_interval_seconds = min(
-                self._settings.orch_max_launch_interval_ms / 1000.0,
-                self._launch_interval_seconds * 1.5,
-            )
+            self._launch_interval_seconds = min(max_launch_interval, self._launch_interval_seconds * 1.5)
             self._last_backoff_at = now
+            self._last_429_at = now
             return
+
+        if recent_429s == 0 and recent_successes > 0:
+            self._controller_mode = "steady"
+
+            # Always let pacing recover after a quiet period. This prevents the
+            # scheduler from getting stranded at multi-second launch gaps after
+            # a single 429.
+            if now - self._last_increase_at >= 0.5:
+                quiet_for = now - self._last_429_at
+                if quiet_for >= 2.0:
+                    self._launch_interval_seconds = max(min_launch_interval, self._launch_interval_seconds * 0.85)
+                else:
+                    self._launch_interval_seconds = max(min_launch_interval, self._launch_interval_seconds * 0.95)
+                self._last_increase_at = now
 
         if self._ready_queue and recent_429s == 0 and inflight_count >= self._target_concurrency:
             if now - self._last_increase_at >= 1.0:
                 self._controller_mode = "steady" if recent_successes else "warmup"
                 self._target_concurrency += 1
-                self._launch_interval_seconds = max(
-                    self._settings.orch_min_launch_interval_ms / 1000.0,
-                    self._launch_interval_seconds * 0.9,
-                )
+                self._launch_interval_seconds = max(min_launch_interval, self._launch_interval_seconds * 0.85)
                 self._last_increase_at = now
                 return
 

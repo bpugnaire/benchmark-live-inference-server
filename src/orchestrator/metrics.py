@@ -34,6 +34,7 @@ class MetricsCollector:
         self.started_at = time.monotonic()
         self.completed_rows = 0
         self.successful_rows = 0
+        self.correct_rows = 0
         self.permanent_failures = 0
         self.total_attempts = 0
         self.total_429s = 0
@@ -46,12 +47,12 @@ class MetricsCollector:
         self.total_attempts += 1
         self.completed_rows += 1
         self.successful_rows += 1
+        if correct:
+            self.correct_rows += 1
         self._attempt_events.append((now, 200))
         self._completion_events.append(now)
         self._latencies_ms.append((now, latency_ms))
         self._trim(now)
-        if not correct:
-            return
 
     def record_rate_limit(self) -> None:
         now = time.monotonic()
@@ -93,7 +94,7 @@ class MetricsCollector:
         rolling_throughput = len(self._completion_events) / rolling_window
         throughput = self.successful_rows / elapsed
         p50_latency, p95_latency = self._latency_percentiles()
-        accuracy = self.successful_rows / self.completed_rows if self.completed_rows else 0.0
+        accuracy = self.correct_rows / self.completed_rows if self.completed_rows else 0.0
         remaining = self.total_rows - self.completed_rows
         eta = remaining / rolling_throughput if rolling_throughput > 0 else None
         return MetricsSnapshot(
