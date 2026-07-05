@@ -91,3 +91,24 @@ The orchestrator will:
 - adapt concurrency and launch pacing from observed `200` and `429` responses
 - print a live terminal dashboard with progress, throughput, controller state, latency, retries, and ETA
 - write a structured JSON report to `results/`
+
+## Run convergence test mode
+
+This mode runs three fixed inference-service profiles against the orchestrator and compares observed throughput to the theoretical ceiling over the first `100` completions.
+
+```bash
+benchmark-test-mode
+```
+
+Optional overrides:
+
+```bash
+benchmark-test-mode --samples 100 --step 10 --results-dir results
+```
+
+It writes both JSON and Markdown reports to `results/` and prints a compact terminal summary showing:
+
+- theoretical throughput ceiling
+- observed throughput at each checkpoint
+- utilization ratio versus the ceiling
+- time to reach 90% of the theoretical limit

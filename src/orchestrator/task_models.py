@@ -44,3 +44,4 @@ class TaskResult:
     latency_ms: int | None
     status: str
     completed_at: float
+    completed_after_seconds: float | None = None

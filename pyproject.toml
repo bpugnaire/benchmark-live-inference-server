@@ -28,6 +28,7 @@ dev = [
 [project.scripts]
 inference-service = "inference_service.main:main"
 benchmark-orchestrator = "orchestrator.main:main"
+benchmark-test-mode = "orchestrator.test_mode:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

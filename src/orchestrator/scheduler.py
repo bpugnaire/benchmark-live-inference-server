@@ -32,6 +32,7 @@ class AdaptiveScheduler:
         client: InferenceServiceClient,
         settings: OrchestratorSettings,
         console: Console | None = None,
+        show_dashboard: bool = True,
     ) -> None:
         self._settings = settings
         self._client = client
@@ -44,6 +45,7 @@ class AdaptiveScheduler:
             metrics_window_seconds=settings.orch_metrics_window_seconds,
         )
         self._results: list[TaskResult] = []
+        self._show_dashboard = show_dashboard
         self._target_concurrency = settings.orch_initial_concurrency
         self._launch_interval_seconds = settings.orch_initial_launch_interval_ms / 1000.0
         self._controller_mode = "warmup"
@@ -51,23 +53,34 @@ class AdaptiveScheduler:
         self._last_increase_at = time.monotonic()
         self._last_backoff_at = 0.0
         self._last_429_at = 0.0
+        self._run_started_at = time.monotonic()
 
     async def run(self) -> SchedulerRunResult:
-        with Live(render_dashboard(self._snapshot()), console=self._console, refresh_per_second=5) as live:
-            while not self._is_finished():
-                now = time.monotonic()
-                self._promote_ready_retries(now)
-                self._adjust_controller(now)
-                await self._dispatch_ready_tasks(now)
-                live.update(render_dashboard(self._snapshot()))
-                await asyncio.sleep(self._settings.orch_controller_tick_ms / 1000.0)
-
-            final_snapshot = self._snapshot()
-            live.update(render_dashboard(final_snapshot))
+        self._run_started_at = time.monotonic()
+        if self._show_dashboard:
+            with Live(render_dashboard(self._snapshot()), console=self._console, refresh_per_second=5) as live:
+                final_snapshot = await self._run_loop(live)
+        else:
+            final_snapshot = await self._run_loop()
 
         await self._client.aclose()
         self._results.sort(key=lambda item: (item.benchmark_run_id, int(item.row_id)))
         return SchedulerRunResult(task_results=self._results, final_snapshot=final_snapshot)
+
+    async def _run_loop(self, live: Live | None = None) -> MetricsSnapshot:
+        while not self._is_finished():
+            now = time.monotonic()
+            self._promote_ready_retries(now)
+            self._adjust_controller(now)
+            await self._dispatch_ready_tasks(now)
+            if live is not None:
+                live.update(render_dashboard(self._snapshot()))
+            await asyncio.sleep(self._settings.orch_controller_tick_ms / 1000.0)
+
+        final_snapshot = self._snapshot()
+        if live is not None:
+            live.update(render_dashboard(final_snapshot))
+        return final_snapshot
 
     def _is_finished(self) -> bool:
         return not self._ready_queue and not self._retry_queue and not self._inflight
@@ -155,6 +168,7 @@ class AdaptiveScheduler:
                     latency_ms=result.latency_ms,
                     status="succeeded",
                     completed_at=time.time(),
+                    completed_after_seconds=time.monotonic() - self._run_started_at,
                 )
             )
             return
@@ -201,6 +215,7 @@ class AdaptiveScheduler:
                 latency_ms=None,
                 status="permanent_failure",
                 completed_at=time.time(),
+                completed_after_seconds=time.monotonic() - self._run_started_at,
             )
         )
 
