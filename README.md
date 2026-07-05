@@ -1,6 +1,6 @@
 # Benchmark Live Inference Server
 
-This repository contains a rate-limited inference service and, next, an adaptive benchmark orchestrator.
+This repository contains a rate-limited inference service and an adaptive benchmark orchestrator.
 
 ## Milestone 1: inference service
 
@@ -75,3 +75,19 @@ curl -X POST http://localhost:8000/infer \
 ```bash
 pytest
 ```
+
+## Run the orchestrator
+
+Start the inference service first, then run:
+
+```bash
+benchmark-orchestrator --queue queue.jsonl
+```
+
+The orchestrator will:
+
+- read queue entries from `queue.jsonl`
+- expand each benchmark CSV into row-level tasks
+- adapt concurrency and launch pacing from observed `200` and `429` responses
+- print a live terminal dashboard with progress, throughput, controller state, latency, retries, and ETA
+- write a structured JSON report to `results/`

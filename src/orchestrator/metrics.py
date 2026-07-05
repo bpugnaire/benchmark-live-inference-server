@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from dataclasses import dataclass
+
+
+@dataclass(slots=True)
+class MetricsSnapshot:
+    total_rows: int
+    completed_rows: int
+    successful_rows: int
+    permanent_failures: int
+    retry_queue_depth: int
+    inflight_count: int
+    target_concurrency: int
+    launch_interval_ms: int
+    controller_mode: str
+    throughput_rps: float
+    rolling_throughput_rps: float
+    p50_latency_ms: int | None
+    p95_latency_ms: int | None
+    accuracy: float
+    total_attempts: int
+    total_429s: int
+    eta_seconds: float | None
+
+
+class MetricsCollector:
+    def __init__(self, *, total_rows: int, metrics_window_seconds: int) -> None:
+        self.total_rows = total_rows
+        self.metrics_window_seconds = metrics_window_seconds
+        self.started_at = time.monotonic()
+        self.completed_rows = 0
+        self.successful_rows = 0
+        self.permanent_failures = 0
+        self.total_attempts = 0
+        self.total_429s = 0
+        self._attempt_events: deque[tuple[float, int]] = deque()
+        self._completion_events: deque[float] = deque()
+        self._latencies_ms: deque[tuple[float, int]] = deque()
+
+    def record_success(self, latency_ms: int, *, correct: bool) -> None:
+        now = time.monotonic()
+        self.total_attempts += 1
+        self.completed_rows += 1
+        self.successful_rows += 1
+        self._attempt_events.append((now, 200))
+        self._completion_events.append(now)
+        self._latencies_ms.append((now, latency_ms))
+        self._trim(now)
+        if not correct:
+            return
+
+    def record_rate_limit(self) -> None:
+        now = time.monotonic()
+        self.total_attempts += 1
+        self.total_429s += 1
+        self._attempt_events.append((now, 429))
+        self._trim(now)
+
+    def record_error(self) -> None:
+        now = time.monotonic()
+        self.total_attempts += 1
+        self._attempt_events.append((now, 599))
+        self._trim(now)
+
+    def record_permanent_failure(self) -> None:
+        self.completed_rows += 1
+        self.permanent_failures += 1
+
+    def recent_counts(self) -> tuple[int, int]:
+        now = time.monotonic()
+        self._trim(now)
+        successes = sum(1 for _, code in self._attempt_events if code == 200)
+        rate_limits = sum(1 for _, code in self._attempt_events if code == 429)
+        return successes, rate_limits
+
+    def snapshot(
+        self,
+        *,
+        retry_queue_depth: int,
+        inflight_count: int,
+        target_concurrency: int,
+        launch_interval_ms: int,
+        controller_mode: str,
+    ) -> MetricsSnapshot:
+        now = time.monotonic()
+        self._trim(now)
+        elapsed = max(now - self.started_at, 1e-6)
+        rolling_window = min(self.metrics_window_seconds, max(now - self.started_at, 1))
+        rolling_throughput = len(self._completion_events) / rolling_window
+        throughput = self.successful_rows / elapsed
+        p50_latency, p95_latency = self._latency_percentiles()
+        accuracy = self.successful_rows / self.completed_rows if self.completed_rows else 0.0
+        remaining = self.total_rows - self.completed_rows
+        eta = remaining / rolling_throughput if rolling_throughput > 0 else None
+        return MetricsSnapshot(
+            total_rows=self.total_rows,
+            completed_rows=self.completed_rows,
+            successful_rows=self.successful_rows,
+            permanent_failures=self.permanent_failures,
+            retry_queue_depth=retry_queue_depth,
+            inflight_count=inflight_count,
+            target_concurrency=target_concurrency,
+            launch_interval_ms=launch_interval_ms,
+            controller_mode=controller_mode,
+            throughput_rps=throughput,
+            rolling_throughput_rps=rolling_throughput,
+            p50_latency_ms=p50_latency,
+            p95_latency_ms=p95_latency,
+            accuracy=accuracy,
+            total_attempts=self.total_attempts,
+            total_429s=self.total_429s,
+            eta_seconds=eta,
+        )
+
+    def _trim(self, now: float) -> None:
+        cutoff = now - self.metrics_window_seconds
+        while self._attempt_events and self._attempt_events[0][0] < cutoff:
+            self._attempt_events.popleft()
+        while self._completion_events and self._completion_events[0] < cutoff:
+            self._completion_events.popleft()
+        while self._latencies_ms and self._latencies_ms[0][0] < cutoff:
+            self._latencies_ms.popleft()
+
+    def _latency_percentiles(self) -> tuple[int | None, int | None]:
+        latencies = sorted(latency for _, latency in self._latencies_ms)
+        if not latencies:
+            return None, None
+
+        def percentile(rank: float) -> int:
+            index = max(0, min(len(latencies) - 1, math.ceil(rank * len(latencies)) - 1))
+            return latencies[index]
+
+        return percentile(0.50), percentile(0.95)

@@ -1,0 +1,73 @@
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport
+from rich.console import Console
+
+from inference_service.app import create_app
+from inference_service.config import InferenceServiceSettings
+from orchestrator.config import OrchestratorSettings
+from orchestrator.inference_client import InferenceServiceClient
+from orchestrator.scheduler import AdaptiveScheduler
+from orchestrator.task_models import InferenceTask
+
+
+class FakeOllamaClient:
+    async def generate_answer(self, question: str) -> str:
+        if "capital" in question.lower():
+            return "Paris"
+        return "Mars"
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_scheduler_completes_all_rows_with_retries(tmp_path: Path) -> None:
+    service_settings = InferenceServiceSettings(
+        SERVICE_MAX_RPM=120,
+        SERVICE_MAX_CONCURRENCY=1,
+    )
+    app = create_app(service_settings, ollama_client=FakeOllamaClient())
+    client = InferenceServiceClient(
+        base_url="http://testserver",
+        timeout_seconds=5,
+        transport=ASGITransport(app=app),
+    )
+    orchestrator_settings = OrchestratorSettings(
+        ORCH_MAX_RETRIES_PER_ROW=5,
+        ORCH_CONTROLLER_TICK_MS=50,
+        ORCH_INITIAL_LAUNCH_INTERVAL_MS=20,
+        ORCH_MIN_LAUNCH_INTERVAL_MS=10,
+        ORCH_RESULTS_DIR=tmp_path,
+    )
+    tasks = [
+        InferenceTask(
+            task_id="run-1:1",
+            benchmark_run_id="run-1",
+            row_id="1",
+            question="What is the capital of France?",
+            expected_answer="Paris",
+        ),
+        InferenceTask(
+            task_id="run-1:2",
+            benchmark_run_id="run-1",
+            row_id="2",
+            question="Which planet is known as the Red Planet?",
+            expected_answer="Mars",
+        ),
+    ]
+
+    scheduler = AdaptiveScheduler(
+        tasks=tasks,
+        client=client,
+        settings=orchestrator_settings,
+        console=Console(file=open(tmp_path / "console.txt", "w", encoding="utf-8"), force_terminal=False),
+    )
+
+    result = await scheduler.run()
+
+    assert result.final_snapshot.completed_rows == 2
+    assert result.final_snapshot.successful_rows == 2
+    assert result.final_snapshot.permanent_failures == 0
+    assert len(result.task_results) == 2

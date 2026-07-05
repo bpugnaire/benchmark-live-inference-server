@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+from collections import deque
+from dataclasses import dataclass
+
+from rich.console import Console
+from rich.live import Live
+
+from orchestrator.config import OrchestratorSettings
+from orchestrator.dashboard import render_dashboard
+from orchestrator.grader import grade_answer
+from orchestrator.inference_client import InferenceServiceClient
+from orchestrator.metrics import MetricsCollector, MetricsSnapshot
+from orchestrator.retry_queue import RetryQueue
+from orchestrator.task_models import InferenceTask, TaskResult, TaskState
+
+
+@dataclass(slots=True)
+class SchedulerRunResult:
+    task_results: list[TaskResult]
+    final_snapshot: MetricsSnapshot
+
+
+class AdaptiveScheduler:
+    def __init__(
+        self,
+        *,
+        tasks: list[InferenceTask],
+        client: InferenceServiceClient,
+        settings: OrchestratorSettings,
+        console: Console | None = None,
+    ) -> None:
+        self._settings = settings
+        self._client = client
+        self._console = console or Console()
+        self._ready_queue = deque(tasks)
+        self._retry_queue = RetryQueue()
+        self._inflight: dict[str, asyncio.Task[None]] = {}
+        self._metrics = MetricsCollector(
+            total_rows=len(tasks),
+            metrics_window_seconds=settings.orch_metrics_window_seconds,
+        )
+        self._results: list[TaskResult] = []
+        self._target_concurrency = settings.orch_initial_concurrency
+        self._launch_interval_seconds = settings.orch_initial_launch_interval_ms / 1000.0
+        self._controller_mode = "warmup"
+        self._last_launch_at = 0.0
+        self._last_increase_at = time.monotonic()
+        self._last_backoff_at = 0.0
+
+    async def run(self) -> SchedulerRunResult:
+        with Live(render_dashboard(self._snapshot()), console=self._console, refresh_per_second=5) as live:
+            while not self._is_finished():
+                now = time.monotonic()
+                self._promote_ready_retries(now)
+                self._adjust_controller(now)
+                await self._dispatch_ready_tasks(now)
+                live.update(render_dashboard(self._snapshot()))
+                await asyncio.sleep(self._settings.orch_controller_tick_ms / 1000.0)
+
+            final_snapshot = self._snapshot()
+            live.update(render_dashboard(final_snapshot))
+
+        await self._client.aclose()
+        self._results.sort(key=lambda item: (item.benchmark_run_id, int(item.row_id)))
+        return SchedulerRunResult(task_results=self._results, final_snapshot=final_snapshot)
+
+    def _is_finished(self) -> bool:
+        return not self._ready_queue and not self._retry_queue and not self._inflight
+
+    def _promote_ready_retries(self, now: float) -> None:
+        for task in self._retry_queue.pop_ready(now):
+            task.state = TaskState.PENDING
+            self._ready_queue.append(task)
+
+    def _adjust_controller(self, now: float) -> None:
+        recent_successes, recent_429s = self._metrics.recent_counts()
+        inflight_count = len(self._inflight)
+
+        if recent_429s > 0 and now - self._last_backoff_at > 0.5:
+            self._controller_mode = "backoff"
+            self._target_concurrency = max(1, int(self._target_concurrency * 0.7))
+            self._launch_interval_seconds = min(
+                self._settings.orch_max_launch_interval_ms / 1000.0,
+                self._launch_interval_seconds * 1.5,
+            )
+            self._last_backoff_at = now
+            return
+
+        if self._ready_queue and recent_429s == 0 and inflight_count >= self._target_concurrency:
+            if now - self._last_increase_at >= 1.0:
+                self._controller_mode = "steady" if recent_successes else "warmup"
+                self._target_concurrency += 1
+                self._launch_interval_seconds = max(
+                    self._settings.orch_min_launch_interval_ms / 1000.0,
+                    self._launch_interval_seconds * 0.9,
+                )
+                self._last_increase_at = now
+                return
+
+        if recent_429s == 0:
+            self._controller_mode = "steady" if recent_successes else "warmup"
+
+    async def _dispatch_ready_tasks(self, now: float) -> None:
+        while self._ready_queue and len(self._inflight) < self._target_concurrency:
+            if now - self._last_launch_at < self._launch_interval_seconds:
+                break
+
+            task = self._ready_queue.popleft()
+            task.state = TaskState.IN_FLIGHT
+            asyncio_task = asyncio.create_task(self._execute_task(task))
+            self._inflight[task.task_id] = asyncio_task
+            asyncio_task.add_done_callback(lambda _: self._inflight.pop(task.task_id, None))
+            self._last_launch_at = now
+            now = time.monotonic()
+
+    async def _execute_task(self, task: InferenceTask) -> None:
+        task.attempt_count += 1
+        result = await self._client.infer(
+            request_id=task.task_id,
+            benchmark_run_id=task.benchmark_run_id,
+            row_id=task.row_id,
+            question=task.question,
+        )
+
+        if result.status_code == 200 and result.answer is not None and result.latency_ms is not None:
+            task.state = TaskState.SUCCEEDED
+            correct = grade_answer(task.expected_answer, result.answer)
+            self._metrics.record_success(result.latency_ms, correct=correct)
+            self._results.append(
+                TaskResult(
+                    task_id=task.task_id,
+                    benchmark_run_id=task.benchmark_run_id,
+                    row_id=task.row_id,
+                    question=task.question,
+                    expected_answer=task.expected_answer,
+                    answer=result.answer,
+                    correct=correct,
+                    attempts=task.attempt_count,
+                    latency_ms=result.latency_ms,
+                    status="succeeded",
+                    completed_at=time.time(),
+                )
+            )
+            return
+
+        if result.status_code == 429:
+            self._metrics.record_rate_limit()
+            if task.attempt_count >= self._settings.orch_max_retries_per_row:
+                self._mark_permanent_failure(task)
+                return
+
+            task.state = TaskState.PENDING
+            task.next_eligible_at = time.monotonic() + self._compute_retry_delay(task, result.retry_after_seconds)
+            self._retry_queue.push(task)
+            return
+
+        self._metrics.record_error()
+        if task.attempt_count >= self._settings.orch_max_retries_per_row:
+            self._mark_permanent_failure(task)
+            return
+
+        task.state = TaskState.PENDING
+        task.next_eligible_at = time.monotonic() + self._compute_retry_delay(task, 1)
+        self._retry_queue.push(task)
+
+    def _compute_retry_delay(self, task: InferenceTask, retry_after_seconds: int | None) -> float:
+        local_backoff = min(8.0, 0.5 * (2 ** min(task.attempt_count - 1, 4)))
+        jitter = random.uniform(0.0, 0.25)
+        global_backoff = min(5.0, self._launch_interval_seconds * 2)
+        return max(float(retry_after_seconds or 1), local_backoff, global_backoff) + jitter
+
+    def _mark_permanent_failure(self, task: InferenceTask) -> None:
+        task.state = TaskState.PERMANENT_FAILURE
+        self._metrics.record_permanent_failure()
+        self._results.append(
+            TaskResult(
+                task_id=task.task_id,
+                benchmark_run_id=task.benchmark_run_id,
+                row_id=task.row_id,
+                question=task.question,
+                expected_answer=task.expected_answer,
+                answer=None,
+                correct=False,
+                attempts=task.attempt_count,
+                latency_ms=None,
+                status="permanent_failure",
+                completed_at=time.time(),
+            )
+        )
+
+    def _snapshot(self) -> MetricsSnapshot:
+        return self._metrics.snapshot(
+            retry_queue_depth=len(self._retry_queue),
+            inflight_count=len(self._inflight),
+            target_concurrency=self._target_concurrency,
+            launch_interval_ms=int(self._launch_interval_seconds * 1000),
+            controller_mode=self._controller_mode,
+        )
