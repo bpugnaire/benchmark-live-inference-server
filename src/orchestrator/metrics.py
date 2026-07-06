@@ -5,6 +5,8 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+THROUGHPUT_WINDOW_SECONDS = 15
+
 
 @dataclass(slots=True)
 class MetricsSnapshot:
@@ -19,6 +21,9 @@ class MetricsSnapshot:
     controller_mode: str
     throughput_rps: float
     rolling_throughput_rps: float
+    rolling_window_seconds: int
+    throughput_trend_rps: tuple[float, ...]
+    throughput_trend_window_seconds: int
     p50_latency_ms: int | None
     p95_latency_ms: int | None
     accuracy: float
@@ -90,8 +95,14 @@ class MetricsCollector:
         now = time.monotonic()
         self._trim(now)
         elapsed = max(now - self.started_at, 1e-6)
-        rolling_window = min(self.metrics_window_seconds, max(now - self.started_at, 1))
+        rolling_window = min(self._throughput_window_seconds(), max(now - self.started_at, 1))
         rolling_throughput = len(self._completion_events) / rolling_window
+        throughput_trend_window_seconds = self._throughput_window_seconds()
+        throughput_trend = self._throughput_trend(
+            now=now,
+            window_seconds=float(throughput_trend_window_seconds),
+            bucket_seconds=1.0,
+        )
         throughput = self.successful_rows / elapsed
         p50_latency, p95_latency = self._latency_percentiles()
         accuracy = self.correct_rows / self.completed_rows if self.completed_rows else 0.0
@@ -109,6 +120,9 @@ class MetricsCollector:
             controller_mode=controller_mode,
             throughput_rps=throughput,
             rolling_throughput_rps=rolling_throughput,
+            rolling_window_seconds=int(rolling_window),
+            throughput_trend_rps=throughput_trend,
+            throughput_trend_window_seconds=throughput_trend_window_seconds,
             p50_latency_ms=p50_latency,
             p95_latency_ms=p95_latency,
             accuracy=accuracy,
@@ -117,11 +131,41 @@ class MetricsCollector:
             eta_seconds=eta,
         )
 
+    def _throughput_trend_window_seconds(self) -> int:
+        return self._throughput_window_seconds()
+
+    def _throughput_window_seconds(self) -> int:
+        return THROUGHPUT_WINDOW_SECONDS
+
+    def _throughput_trend(
+        self,
+        *,
+        now: float,
+        window_seconds: float,
+        bucket_seconds: float,
+    ) -> tuple[float, ...]:
+        if window_seconds <= 0 or bucket_seconds <= 0:
+            return ()
+
+        bins = max(1, int(window_seconds / bucket_seconds))
+        bucket_counts = [0] * bins
+
+        for completed_at in self._completion_events:
+            age = now - completed_at
+            if age < 0 or age > window_seconds:
+                continue
+
+            index = min(bins - 1, int((window_seconds - age) / bucket_seconds))
+            bucket_counts[index] += 1
+
+        return tuple(count / bucket_seconds for count in bucket_counts)
+
     def _trim(self, now: float) -> None:
         cutoff = now - self.metrics_window_seconds
+        completion_cutoff = now - self._throughput_trend_window_seconds()
         while self._attempt_events and self._attempt_events[0][0] < cutoff:
             self._attempt_events.popleft()
-        while self._completion_events and self._completion_events[0] < cutoff:
+        while self._completion_events and self._completion_events[0] < completion_cutoff:
             self._completion_events.popleft()
         while self._latencies_ms and self._latencies_ms[0][0] < cutoff:
             self._latencies_ms.popleft()
