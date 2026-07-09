@@ -92,9 +92,12 @@ The orchestrator will:
 - print a live terminal dashboard with progress, throughput, controller state, latency, retries, and ETA
 - write a structured JSON report to `results/`
 
-Controller design note:
+Technical documentation:
 
+- [System Architecture](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/system-architecture.md)
+- [Inference Service](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/inference-service.md)
 - [Benchmark Controller Logic](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/benchmark-controller.md)
+- [CLI Metrics](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/cli-metrics.md)
 
 ## Run convergence test mode
 
