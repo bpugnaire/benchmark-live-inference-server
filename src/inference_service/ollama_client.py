@@ -17,7 +17,7 @@ class OllamaClient:
 
     async def generate_answer(self, question: str) -> str:
         prompt = (
-            "Answer the following question as briefly as possible.\n\n"
+            "Answer the following question in 1 word or as briefly as possible.\n\n"
             f"Question: {question}\n"
             "Answer:"
         )

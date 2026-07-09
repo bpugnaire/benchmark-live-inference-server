@@ -119,7 +119,6 @@ def render_dashboard(snapshot: MetricsSnapshot) -> Panel:
             ("Concurrency", f"{snapshot.inflight_count}/{snapshot.target_concurrency}"),
             ("Launch interval", f"{snapshot.launch_interval_ms} ms"),
             ("Retry queue", str(snapshot.retry_queue_depth)),
-            ("429s", str(snapshot.total_429s)),
         ],
     )
 
@@ -127,7 +126,7 @@ def render_dashboard(snapshot: MetricsSnapshot) -> Panel:
         "Responses",
         [
             ("Latency p50/p95", f"{snapshot.p50_latency_ms or '-'} ms / {snapshot.p95_latency_ms or '-'} ms"),
-            ("Attempts", str(snapshot.total_attempts)),
+            ("Attempts / 429s", f"{snapshot.total_attempts} / {snapshot.total_429s}"),
             ("Failures", str(snapshot.permanent_failures)),
             ("Accuracy", f"{snapshot.accuracy:.2%}"),
         ],
