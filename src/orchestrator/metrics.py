@@ -45,7 +45,7 @@ class MetricsCollector:
         self.total_429s = 0
         self._attempt_events: deque[tuple[float, int]] = deque()
         self._completion_events: deque[float] = deque()
-        self._latencies_ms: deque[tuple[float, int]] = deque()
+        self._latencies_ms: list[int] = []
 
     def record_success(self, latency_ms: int, *, correct: bool) -> None:
         now = time.monotonic()
@@ -56,7 +56,7 @@ class MetricsCollector:
             self.correct_rows += 1
         self._attempt_events.append((now, 200))
         self._completion_events.append(now)
-        self._latencies_ms.append((now, latency_ms))
+        self._latencies_ms.append(latency_ms)
         self._trim(now)
 
     def record_rate_limit(self) -> None:
@@ -167,11 +167,9 @@ class MetricsCollector:
             self._attempt_events.popleft()
         while self._completion_events and self._completion_events[0] < completion_cutoff:
             self._completion_events.popleft()
-        while self._latencies_ms and self._latencies_ms[0][0] < cutoff:
-            self._latencies_ms.popleft()
 
     def _latency_percentiles(self) -> tuple[int | None, int | None]:
-        latencies = sorted(latency for _, latency in self._latencies_ms)
+        latencies = sorted(self._latencies_ms)
         if not latencies:
             return None, None
 

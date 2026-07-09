@@ -79,9 +79,10 @@ This window governs:
 
 - recent success count
 - recent `429` count
-- latency percentile input set
 
 It is primarily used by the controller itself.
+
+Latency percentiles are intentionally not trimmed by this window; they are global run metrics so the live dashboard matches the final result report.
 
 ### Throughput window
 
@@ -222,14 +223,14 @@ A non-zero value is not automatically bad. In aggressive probing scenarios, a sm
 
 ### Latency p50 / p95
 
-Computed from recent latencies within the metrics window.
+Computed from all successful request latencies observed so far in the run.
 
 These percentiles answer two different questions:
 
-- p50: what does a typical admitted request cost right now?
-- p95: how bad are the slower admitted requests in the recent window?
+- p50: what does a typical admitted request cost across the run?
+- p95: how bad are the slower admitted requests across the run?
 
-They help explain why throughput may be constrained even without heavy rate limiting.
+They are global because the final benchmark report is required to include run-level p50/p95 latency.
 
 ### Attempts
 
@@ -303,7 +304,7 @@ The live panel emphasizes:
 
 - current pressure
 - recent throughput
-- short-horizon latency
+- global latency percentiles
 - visible convergence
 
 The JSON report emphasizes:
