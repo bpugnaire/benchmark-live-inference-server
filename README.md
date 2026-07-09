@@ -1,84 +1,92 @@
 # Benchmark Live Inference Server
 
-This repository contains a rate-limited inference service and an adaptive benchmark orchestrator.
+Rate-limited inference service and adaptive benchmark orchestrator for evaluating how well a client saturates a constrained model endpoint without melting it.
 
-## Milestone 1: inference service
+This repository contains two CLI entrypoints:
 
-The service is a FastAPI wrapper around a local Ollama model that:
+- `inference-service`: a FastAPI wrapper around a local Ollama model with explicit RPM and concurrency admission control
+- `benchmark-orchestrator`: an adaptive load driver that reads a queue file, retries intelligently, and converges toward the service limit
 
-- enforces a maximum requests-per-minute budget
-- enforces a maximum number of concurrent in-flight requests
-- rejects excess load immediately with HTTP `429` and a `Retry-After` header
-- does not queue requests internally
+## Quickstart
 
-## Setup
+Tested on standard macOS/Linux developer environments.
 
-Preferred:
+Prerequisites:
+
+- Python `3.11`
+- [Ollama](https://ollama.com/) installed locally
+
+Install dependencies, create the local config file, and pull the default model:
 
 ```bash
 uv venv --python 3.11
 source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv pip install -e .
 cp .env.example .env
-```
-
-Fallback:
-
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env
-```
-
-Pull a small Ollama model before starting the service:
-
-```bash
 ollama pull qwen2.5:0.5b
 ```
 
-## Run the inference service
+Start the inference service:
 
 ```bash
 inference-service
 ```
 
-Or override limits at startup:
+Run the benchmark orchestrator against the example queue file:
+
+```bash
+benchmark-orchestrator --queue queue.jsonl
+```
+
+## Installation
+
+The project assumes:
+
+- Python `3.11`
+- Ollama is installed and running locally
+- a local model has been pulled, for example:
+
+```bash
+ollama pull qwen2.5:0.5b
+```
+
+If you want to use a different model, update `.env` or set `OLLAMA_MODEL` accordingly.
+
+
+Preferred install path with `uv`:
+
+```bash
+uv venv --python 3.11
+source .venv/bin/activate
+uv pip install -e .
+cp .env.example .env
+```
+
+## Commands
+
+### Start the inference service
+
+Required command:
+
+```bash
+inference-service
+```
+
+Example with explicit limit overrides:
 
 ```bash
 inference-service --max-rpm 30 --max-concurrency 2 --port 8001
 ```
 
-## API
-
-Health check:
+Optional health check:
 
 ```bash
-curl http://localhost:8000/healthz
+curl -s http://localhost:8000/healthz
 ```
 
-Inference request:
+### Run the benchmark orchestrator
 
-```bash
-curl -X POST http://localhost:8000/infer \
-  -H 'content-type: application/json' \
-  -d '{
-    "request_id": "req-1",
-    "benchmark_run_id": "run-001",
-    "row_id": "42",
-    "question": "What is the capital of France?"
-  }'
-```
-
-## Tests
-
-```bash
-pytest
-```
-
-## Run the orchestrator
-
-Start the inference service first, then run:
+Required command:
 
 ```bash
 benchmark-orchestrator --queue queue.jsonl
@@ -89,39 +97,78 @@ The orchestrator will:
 - read queue entries from `queue.jsonl`
 - expand each benchmark CSV into row-level tasks
 - adapt concurrency and launch pacing from observed `200` and `429` responses
-- print a live terminal dashboard with progress, throughput, controller state, latency, retries, and ETA
+- display a live terminal dashboard with progress, throughput, controller state, retries, latency, and ETA
 - write a structured JSON report to `results/`
 
-Technical documentation:
+### Run convergence test mode
 
-- [System Architecture](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/system-architecture.md)
-- [Inference Service](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/inference-service.md)
-- [Benchmark Controller Logic](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/benchmark-controller.md)
-- [CLI Metrics](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/docs/cli-metrics.md)
+Optional benchmarking harness for validating controller convergence against synthetic service profiles. By default it runs 3 representative scenarios:
 
-## Run convergence test mode
+- `rpm-bound`
+- `balanced`
+- `concurrency-bound`
 
-This mode runs three fixed inference-service profiles against the orchestrator and compares observed throughput to the theoretical ceiling over the first `100` completions.
+The extended profile runs 8 total scenarios, adding lower-RPM and slower-latency edge cases to stress the controller more aggressively.
 
 ```bash
 benchmark-test-mode
 ```
 
-Optional overrides:
+Useful variants:
 
 ```bash
 benchmark-test-mode --samples 100 --step 10 --results-dir results
-```
-
-Run the broader edge-case pack:
-
-```bash
 benchmark-test-mode --profile extended
 ```
 
-It writes both JSON and Markdown reports to `results/` and prints a compact terminal summary showing:
+This writes both JSON and Markdown reports to `results/`.
 
-- theoretical throughput ceiling
-- observed throughput at each checkpoint
-- utilization ratio versus the ceiling
-- time to reach 90% of the theoretical limit
+## Repository Layout
+
+The main code lives in `src/`:
+
+- `src/inference_service/`: FastAPI app, limiter, Ollama client, request/response models, service config
+- `src/orchestrator/`: queue loading, scheduler, retry queue, metrics, dashboard, reporting, convergence test mode
+
+Main data files:
+
+- `queue.jsonl`: queue of benchmark jobs
+- `benchmark.csv`: example benchmark input
+
+Tests live under `tests/`.
+
+## Design Note
+
+### Built
+
+A small inference service with explicit RPM and concurrency admission control, plus a separate benchmark orchestrator that adapts concurrency, launch pacing, and retries from observed `200` and `429` responses. The server rejects excess work immediately with `429` rather than queueing internally, which keeps pressure signals visible to the client.
+
+### Tradeoffs
+
+- the controller is heuristic rather than model-based
+- the scheduler is single-process and event-loop driven
+- correctness grading is simple and lightweight
+- reports are JSON files rather than a more complex persistence layer
+
+### Next
+
+- richer result reporting and comparison across runs
+- stronger answer grading than simple substring matching
+- first-class controller tuning profiles exposed via CLI/config
+- more scenario presets and regression-style performance checks
+
+## Development
+
+If you want to run the test suite locally:
+
+```bash
+uv pip install -e ".[dev]"
+pytest
+```
+
+## Further Documentation
+
+- [System Architecture](docs/system-architecture.md)
+- [Inference Service](docs/inference-service.md)
+- [Benchmark Controller Logic](docs/benchmark-controller.md)
+- [CLI Metrics](docs/cli-metrics.md)
