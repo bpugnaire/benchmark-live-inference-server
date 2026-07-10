@@ -22,6 +22,14 @@ class FakeOllamaClient:
         return None
 
 
+class NeverCalledClient:
+    async def infer(self, **_: object) -> None:
+        raise AssertionError("dispatch test should not execute created tasks")
+
+    async def aclose(self) -> None:
+        return None
+
+
 @pytest.mark.asyncio
 async def test_scheduler_completes_all_rows_with_retries(tmp_path: Path) -> None:
     service_settings = InferenceServiceSettings(
@@ -130,3 +138,37 @@ async def test_scheduler_recovers_from_a_single_rate_limit_without_getting_stuck
     assert result.final_snapshot.successful_rows == 8
     assert result.final_snapshot.total_429s >= 1
     assert result.final_snapshot.launch_interval_ms < 2000
+
+
+@pytest.mark.asyncio
+async def test_dispatch_uses_accumulated_launch_intervals(tmp_path: Path) -> None:
+    orchestrator_settings = OrchestratorSettings(
+        ORCH_INITIAL_CONCURRENCY=10,
+        ORCH_INITIAL_LAUNCH_INTERVAL_MS=50,
+        ORCH_RESULTS_DIR=tmp_path,
+    )
+    tasks = [
+        InferenceTask(
+            task_id=f"run-1:{index}",
+            benchmark_run_id="run-1",
+            row_id=str(index),
+            question="What is the capital of France?",
+            expected_answer="Paris",
+        )
+        for index in range(1, 10)
+    ]
+    scheduler = AdaptiveScheduler(
+        tasks=tasks,
+        client=NeverCalledClient(),  # type: ignore[arg-type]
+        settings=orchestrator_settings,
+        console=Console(file=open(tmp_path / "console-dispatch.txt", "w", encoding="utf-8"), force_terminal=False),
+    )
+    scheduler._last_launch_at = 100.0  # type: ignore[attr-defined]
+
+    await scheduler._dispatch_ready_tasks(100.2)  # type: ignore[attr-defined]
+
+    assert len(scheduler._inflight) == 4  # type: ignore[attr-defined]
+    assert len(scheduler._ready_queue) == 5  # type: ignore[attr-defined]
+
+    for task in scheduler._inflight.values():  # type: ignore[attr-defined]
+        task.cancel()

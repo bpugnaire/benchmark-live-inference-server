@@ -135,10 +135,20 @@ class AdaptiveScheduler:
             self._controller_mode = "steady" if recent_successes else "warmup"
 
     async def _dispatch_ready_tasks(self, now: float) -> None:
-        while self._ready_queue and len(self._inflight) < self._target_concurrency:
-            if now - self._last_launch_at < self._launch_interval_seconds:
-                break
+        available_slots = self._target_concurrency - len(self._inflight)
+        if available_slots <= 0 or not self._ready_queue:
+            return
 
+        if self._last_launch_at == 0.0:
+            launches_due = 1
+            launch_time_cursor = now - self._launch_interval_seconds
+        else:
+            elapsed_since_launch = now - self._last_launch_at
+            launches_due = int(elapsed_since_launch / self._launch_interval_seconds)
+            launch_time_cursor = self._last_launch_at
+
+        launches_to_start = min(len(self._ready_queue), available_slots, launches_due)
+        for _ in range(launches_to_start):
             task = self._ready_queue.popleft()
             task.state = TaskState.IN_FLIGHT
             asyncio_task = asyncio.create_task(self._execute_task(task))
@@ -146,8 +156,10 @@ class AdaptiveScheduler:
             asyncio_task.add_done_callback(
                 lambda _, task_id=task.task_id: self._inflight.pop(task_id, None)
             )
-            self._last_launch_at = now
-            now = time.monotonic()
+            launch_time_cursor += self._launch_interval_seconds
+
+        if launches_to_start > 0:
+            self._last_launch_at = min(launch_time_cursor, now)
 
     async def _execute_task(self, task: InferenceTask) -> None:
         task.attempt_count += 1
