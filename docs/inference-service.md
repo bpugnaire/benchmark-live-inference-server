@@ -22,7 +22,7 @@ Everything else, including retry strategy and queue management, is intentionally
 
 ## Public API
 
-The app exposes two routes from [src/inference_service/app.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/app.py).
+The app exposes two routes from [src/inference_service/app.py](../src/inference_service/app.py).
 
 ### `GET /healthz`
 
@@ -38,7 +38,7 @@ This endpoint is mainly for smoke checks and for confirming which server configu
 
 ### `POST /infer`
 
-Accepts an [InferenceRequest](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/models.py) payload:
+Accepts an [InferenceRequest](../src/inference_service/models.py) payload:
 
 - `request_id`
 - `benchmark_run_id`
@@ -56,7 +56,7 @@ Possible outcomes:
 
 ## Module breakdown
 
-### [src/inference_service/main.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/main.py)
+### [src/inference_service/main.py](../src/inference_service/main.py)
 
 This is the CLI entrypoint behind `inference-service`.
 
@@ -68,7 +68,7 @@ It does three things:
 
 The file is intentionally small. It keeps boot logic separate from request handling logic.
 
-### [src/inference_service/config.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/config.py)
+### [src/inference_service/config.py](../src/inference_service/config.py)
 
 `InferenceServiceSettings` is a Pydantic settings model backed by `.env`.
 
@@ -87,7 +87,7 @@ This gives the service two configuration channels:
 - `.env` for stable defaults
 - CLI flags for ad hoc experiments
 
-### [src/inference_service/models.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/models.py)
+### [src/inference_service/models.py](../src/inference_service/models.py)
 
 This file defines the external API schema:
 
@@ -97,7 +97,7 @@ This file defines the external API schema:
 
 Keeping these models isolated makes the API contract explicit and testable.
 
-### [src/inference_service/ollama_client.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/ollama_client.py)
+### [src/inference_service/ollama_client.py](../src/inference_service/ollama_client.py)
 
 `OllamaClient` is a small async wrapper around Ollama’s `/api/generate` endpoint.
 
@@ -110,7 +110,7 @@ Important behavior:
 
 The service does not expose Ollama-specific payloads directly. It normalizes them into its own response schema.
 
-### [src/inference_service/limiter.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/limiter.py)
+### [src/inference_service/limiter.py](../src/inference_service/limiter.py)
 
 This is the most important server-side module.
 
@@ -131,7 +131,7 @@ This module does not queue. That is deliberate. Queueing would blur the distinct
 
 ## Request lifecycle
 
-The `/infer` path in [src/inference_service/app.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/app.py) follows this sequence:
+The `/infer` path in [src/inference_service/app.py](../src/inference_service/app.py) follows this sequence:
 
 1. Deserialize the JSON body into `InferenceRequest`.
 2. Ask `RequestAdmissionLimiter.try_acquire()` whether the request may proceed.
@@ -204,9 +204,9 @@ Because the service is strict and explicit, the orchestrator can build a practic
 
 The service behavior is primarily exercised by:
 
-- [tests/test_inference_service.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/tests/test_inference_service.py)
+- [tests/test_inference_service.py](../tests/test_inference_service.py)
   API-level behavior and response handling
-- [tests/test_limiter.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/tests/test_limiter.py)
+- [tests/test_limiter.py](../tests/test_limiter.py)
   limiter-specific correctness
 
 Those tests cover the contract that matters most for the rest of the system: admission, rejection, and clean response semantics.

@@ -29,55 +29,55 @@ The main code lives under `src/`.
 
 This package owns the server-side API and admission control.
 
-- [src/inference_service/main.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/main.py)
+- [src/inference_service/main.py](../src/inference_service/main.py)
   CLI entrypoint for `inference-service`. Parses command-line overrides, loads settings, and launches Uvicorn.
-- [src/inference_service/app.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/app.py)
+- [src/inference_service/app.py](../src/inference_service/app.py)
   Application factory. Wires together settings, limiter, Ollama client, FastAPI routes, and lifespan cleanup.
-- [src/inference_service/config.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/config.py)
+- [src/inference_service/config.py](../src/inference_service/config.py)
   Environment-backed configuration model for host, port, model selection, request timeout, RPM, and concurrency.
-- [src/inference_service/limiter.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/limiter.py)
+- [src/inference_service/limiter.py](../src/inference_service/limiter.py)
   Core admission controller. Combines token-bucket RPM enforcement with a hard in-flight concurrency ceiling.
-- [src/inference_service/ollama_client.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/ollama_client.py)
+- [src/inference_service/ollama_client.py](../src/inference_service/ollama_client.py)
   Async HTTP wrapper around Ollama’s `/api/generate` endpoint.
-- [src/inference_service/models.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/inference_service/models.py)
+- [src/inference_service/models.py](../src/inference_service/models.py)
   Request and response schemas for the public HTTP API.
 
 ### `src/orchestrator/`
 
 This package owns workload loading, adaptive scheduling, metrics, dashboard rendering, and reporting.
 
-- [src/orchestrator/main.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/main.py)
+- [src/orchestrator/main.py](../src/orchestrator/main.py)
   CLI entrypoint for `benchmark-orchestrator`. Loads queue/config, runs the scheduler, and persists final results.
-- [src/orchestrator/config.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/config.py)
+- [src/orchestrator/config.py](../src/orchestrator/config.py)
   Environment-backed settings for request timeout, controller tick, retry count, results path, and controller defaults.
-- [src/orchestrator/queue_loader.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/queue_loader.py)
+- [src/orchestrator/queue_loader.py](../src/orchestrator/queue_loader.py)
   Reads `queue.jsonl` and validates queue entries.
-- [src/orchestrator/benchmark_loader.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/benchmark_loader.py)
+- [src/orchestrator/benchmark_loader.py](../src/orchestrator/benchmark_loader.py)
   Expands a benchmark CSV into a list of `InferenceTask` objects.
-- [src/orchestrator/task_models.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/task_models.py)
+- [src/orchestrator/task_models.py](../src/orchestrator/task_models.py)
   Core data structures shared across modules: jobs, tasks, task state, and persisted task results.
-- [src/orchestrator/inference_client.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/inference_client.py)
+- [src/orchestrator/inference_client.py](../src/orchestrator/inference_client.py)
   HTTP client used by the scheduler to call the inference server.
-- [src/orchestrator/retry_queue.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/retry_queue.py)
+- [src/orchestrator/retry_queue.py](../src/orchestrator/retry_queue.py)
   Time-ordered heap for delayed retries.
-- [src/orchestrator/scheduler.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/scheduler.py)
+- [src/orchestrator/scheduler.py](../src/orchestrator/scheduler.py)
   Main control loop. Dispatches work, reacts to `429`s, tracks in-flight requests, schedules retries, and accumulates results.
-- [src/orchestrator/metrics.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/metrics.py)
+- [src/orchestrator/metrics.py](../src/orchestrator/metrics.py)
   Collects rolling statistics and produces immutable dashboard/report snapshots.
-- [src/orchestrator/dashboard.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/dashboard.py)
+- [src/orchestrator/dashboard.py](../src/orchestrator/dashboard.py)
   Rich terminal rendering for progress, throughput, controller state, latency, and response quality.
-- [src/orchestrator/grader.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/grader.py)
+- [src/orchestrator/grader.py](../src/orchestrator/grader.py)
   Minimal correctness heuristic used for benchmark scoring.
-- [src/orchestrator/reporter.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/reporter.py)
+- [src/orchestrator/reporter.py](../src/orchestrator/reporter.py)
   Writes the final run artifact as structured JSON.
-- [src/orchestrator/test_mode.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/test_mode.py)
+- [src/orchestrator/test_mode.py](../src/orchestrator/test_mode.py)
   Runs synthetic convergence scenarios against an in-process inference app and produces summary reports.
 
 ### Other top-level files
 
-- [benchmark.csv](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/benchmark.csv)
+- [benchmark.csv](../benchmark.csv)
   Example benchmark data source.
-- [queue.jsonl](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/queue.jsonl)
+- [queue.jsonl](../queue.jsonl)
   Example queue file that points benchmark jobs at CSV inputs.
 - `tests/`
   Focused tests for the limiter, service API, queue loading, scheduler smoke behavior, metrics, grading, and convergence mode.

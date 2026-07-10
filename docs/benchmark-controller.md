@@ -22,15 +22,15 @@ In practical terms, a good run looks like:
 
 ## Where the logic lives
 
-The control loop is centered in [src/orchestrator/scheduler.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/scheduler.py), supported by:
+The control loop is centered in [src/orchestrator/scheduler.py](../src/orchestrator/scheduler.py), supported by:
 
-- [src/orchestrator/retry_queue.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/retry_queue.py)
+- [src/orchestrator/retry_queue.py](../src/orchestrator/retry_queue.py)
   delayed retry storage
-- [src/orchestrator/metrics.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/metrics.py)
+- [src/orchestrator/metrics.py](../src/orchestrator/metrics.py)
   rolling measurements and snapshots
-- [src/orchestrator/inference_client.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/inference_client.py)
+- [src/orchestrator/inference_client.py](../src/orchestrator/inference_client.py)
   normalized HTTP result handling
-- [src/orchestrator/task_models.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/task_models.py)
+- [src/orchestrator/task_models.py](../src/orchestrator/task_models.py)
   task state and persisted result structures
 
 The scheduler owns the policy. Other modules exist to keep that policy focused and readable.
@@ -277,7 +277,7 @@ This separation is important because it keeps control logic independent from inp
 
 ## Relationship to convergence test mode
 
-[src/orchestrator/test_mode.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/test_mode.py) exercises the same scheduler against synthetic scenarios.
+[src/orchestrator/test_mode.py](../src/orchestrator/test_mode.py) exercises the same scheduler against synthetic scenarios.
 
 That means test mode is not a toy implementation. It is a harness around the real controller:
 

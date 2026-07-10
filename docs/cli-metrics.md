@@ -10,9 +10,9 @@ The live dashboard exists to make that answer visible without reading logs or wa
 
 The CLI dashboard is a two-stage pipeline:
 
-1. [src/orchestrator/metrics.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/metrics.py)
+1. [src/orchestrator/metrics.py](../src/orchestrator/metrics.py)
    collects raw scheduler events and turns them into a `MetricsSnapshot`
-2. [src/orchestrator/dashboard.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/dashboard.py)
+2. [src/orchestrator/dashboard.py](../src/orchestrator/dashboard.py)
    renders that snapshot into a Rich `Panel`
 
 This separation matters because it keeps the computation stable even if the presentation changes.
@@ -86,7 +86,7 @@ Latency percentiles are intentionally not trimmed by this window; they are globa
 
 ### Throughput window
 
-Defined in [src/orchestrator/metrics.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/metrics.py) as:
+Defined in [src/orchestrator/metrics.py](../src/orchestrator/metrics.py) as:
 
 `THROUGHPUT_WINDOW_SECONDS = 15`
 
@@ -254,13 +254,13 @@ Computed as:
 
 `correct_rows / completed_rows`
 
-Correctness is currently derived from [src/orchestrator/grader.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/grader.py), which uses a simple case-insensitive substring heuristic.
+Correctness is currently derived from [src/orchestrator/grader.py](../src/orchestrator/grader.py), which uses a simple case-insensitive substring heuristic.
 
 That makes the metric lightweight and fast, but it should be interpreted as benchmark convenience rather than deep semantic evaluation.
 
 ## Dashboard layout
 
-The current UI in [src/orchestrator/dashboard.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/dashboard.py) is organized into three blocks:
+The current UI in [src/orchestrator/dashboard.py](../src/orchestrator/dashboard.py) is organized into three blocks:
 
 ### Run
 
@@ -298,7 +298,7 @@ Because the dashboard is driven from snapshots, there is no hidden UI state to k
 
 ## Relationship to final reports
 
-The CLI is optimized for live observability, while the final report in [src/orchestrator/reporter.py](/Users/bpugnaire/Dev/github/benchmark-live-inference-server/src/orchestrator/reporter.py) is optimized for post-run analysis.
+The CLI is optimized for live observability, while the final report in [src/orchestrator/reporter.py](../src/orchestrator/reporter.py) is optimized for post-run analysis.
 
 The live panel emphasizes:
 
